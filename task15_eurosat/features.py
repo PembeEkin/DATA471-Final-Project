@@ -12,7 +12,7 @@ from pathlib import Path
 # --------------------------------------------------
 
 DATA_DIR = Path(
-    r"C:\Users\ekin\Downloads\SCHOOL_CLASSES\CSCI_CLASSES\DATA 471"
+ r"C:\Users\ekin\Downloads\SCHOOL_CLASSES\CSCI_CLASSES\DATA 471"
     r"\Final Project\local_datasets\task15_eurosat"
 )
 

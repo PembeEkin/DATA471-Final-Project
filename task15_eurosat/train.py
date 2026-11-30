@@ -1,15 +1,19 @@
-from features import DATA_DIR, extract_features, process_images, rgb_histogram
+from features import DATA_DIR, process_images, extract_features
 import numpy as np
-from sklearn.svm import SVC
-from sklearn.metrics import f1_score
+from pathlib import Path
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import (
+    f1_score,
+    classification_report,
+    ConfusionMatrixDisplay
+)
+import joblib
 import time
-
-# X_train = process_images(DATA_DIR / "train.X")
-# CT_train = np.loadtxt(DATA_DIR / "train.CT", dtype=np.uint8)
-# X_dev = process_images(DATA_DIR / "dev.X")
-# CT_dev = np.loadtxt(DATA_DIR / "dev.CT", dtype=np.uint8)
-
-
+import torch
+from torch import nn
+from torch.utils.data import DataLoader, TensorDataset
+from torchvision import models
+import argparse
 
 def load_dataset(split):
 
@@ -55,9 +59,10 @@ def load_dataset(split):
         raise ValueError("Invalid split name. Use 'train' or 'dev'.")
 
 
+
 def train_model(X_train, y_train):
-    model = SVC(kernel="rbf")
-    model.fit(X_train,  y_train)
+    model = RandomForestClassifier(n_estimators=200, random_state=42, n_jobs=-1)
+    model.fit(X_train, y_train)
     return model
 
 def evaluate_model(model, X_dev, y_dev):
@@ -71,46 +76,217 @@ def evaluate_model(model, X_dev, y_dev):
 
     return score
 
+def load_cnn_dataset(split, feature_count= 24):
     
+    if split not in ["train", "dev"]:
+        raise ValueError("Invalid split name. Use 'train' or 'dev'.")
+
+    if feature_count not in [0, 24, 240]:
+        raise ValueError("Feature count must be 0, 24, or 240.")
+
+    path = DATA_DIR / f"{split}.X"
+    label_path = DATA_DIR / f"{split}.CT"
+
+    images = []
+    histograms = []
+
+    with open(path, "r") as data:
+        for line in data:
+                # Process each line to extract image data
+            pixels = np.fromstring(line, dtype=np.uint8, sep=" ")
+            image = pixels.reshape(64, 64, 3)
+
+            images.append(image)
+
+            if feature_count > 0:
+                # extract 240 features
+                extracted = extract_features(image)
+                histograms.append(extracted[:feature_count])
+
+    # Convert images list  into numpy array
+    images = np.stack(images)
+    num_images = images.shape[0]
+    histograms = np.array(histograms)
+
+    if feature_count == 0:
+        histograms = np.empty((num_images, 0), dtype=np.float32)
+    else:
+        histograms = np.stack(histograms).astype(np.float32)
+
+    labels = np.loadtxt(label_path, dtype=int)
+
+    assert images.shape[0] == labels.shape[0],\
+           "Number of images does not match number of labels"
+    assert histograms.shape[0] == labels.shape[0],\
+           "Number of histograms does not match number of labels"
+    assert histograms.shape[1] == feature_count,\
+           "Number of histogram features does not match expected count"
+
+    return images, histograms, labels
+
+# EfficientNet-B0 CNN classifier
+class EfficientNetClassifier(nn.Module):
+    def __init__(self, feature_count=24):
+        super().__init__()
+
+        # Validate feature_count 0,24,240
+        if feature_count not in [0, 24, 240]:
+            raise ValueError("Feature count must be 0, 24, or 240.")
+        # Store feature_count in the object
+        self.feature_count = feature_count
+
+        model = models.efficientnet_b0(weights=None)
+        self.backbone = model
+
+        # Find number of features produced
+        num_features = self.backbone.classifier[-1].in_features
+
+        # Replace its orginal classifier
+        self.backbone.classifier = nn.Identity()
+
+        # Create new classification layer
+        self.head = nn.Linear(num_features + self.feature_count, 10)
+
+    def forward(self, images, histograms):
+        backbone_features = self.backbone(images)
+
+        assert histograms.shape[1] == self.feature_count, \
+            "Number of histogram features does not match expected count"
+
+        combined = backbone_features
+        if self.feature_count >= 0:
+            combined = torch.cat([backbone_features, histograms], dim=1)
+
+        return self.head(combined)
 
 
-# def load_datasetTwo(split):
-#     if split == "train":
-#         # Build filepath for the image data
-#         path = DATA_DIR / "train.X"
 
-#         # Build filepath for label data
-#         label_path = DATA_DIR / "train.CT"
+def prepare_image_batch(images, device):
 
-#     elif split == "dev":
-#         path = DATA_DIR / "dev.X"
+    images = images.to(device)
+    # From Batch 64, 64, 3
+    # To Batch,  3,  64, 64
+    images = images.permute(0, 3, 1, 2)
+    pixels = images.float()
 
-#         label_path = DATA_DIR / "dev.CT"
+    # Normalize pixel values to [0, 1] from 
+    normalized_pixels = pixels.div_(255.0)
+
+    return normalized_pixels
+
+
+
+
 
 
 
 if __name__ == "__main__":
 
-    # 1. Load the training and development datasets
-    X_train, y_train = load_dataset("train")
-    X_dev, y_dev = load_dataset("dev")
+    parser = argparse.ArgumentParser()
 
-    # 2. Verify the datasets loaded correctly
-    print("Training features:", X_train.shape)
-    print("Training labels:", y_train.shape)
+    parser.add_argument(
+        "--test",
+        choices=["cnn", "loader", "rf"],
+        default="cnn"
+    )
 
-    print("Development features:", X_dev.shape)
-    print("Development labels:", y_dev.shape)
+    parser.add_argument(
+        "--features",
+        type=int,
+        choices=[0, 24, 240],
+        default=24
+    )
 
-    print("All datasets loaded successfully!")
+    args = parser.parse_args()
 
-    # 3. Start timing the SVM training
-    start = time.perf_counter()
 
-    # 4. Train the RBF SVM
-    trained_model = train_model(X_train, y_train)
-    score = evaluate_model(trained_model, X_dev, y_dev)
+    # TEST 1: EfficientNet architecture
+    if args.test == "cnn":
 
-    # 5. Calculate training time
-    elapsed = time.perf_counter() - start
-    print(f"SVM training completed in {elapsed:.2f} seconds")
+        device = torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
+
+
+        model = EfficientNetClassifier(
+            feature_count=args.features
+        ).to(device)
+
+        model.eval()
+
+        # Simulate two RGB satellite images
+        images = torch.randint(
+            0, 256,
+            (2, 64, 64, 3),
+            dtype=torch.uint8
+        )
+
+        # Simulate histogram features
+        histograms = torch.rand(2, args.features)
+
+        # Prepare RGB images for the network
+        prepared_images = prepare_image_batch(images, device)
+        histograms = histograms.to(device)
+        print("Image shape:", prepared_images.shape)
+        
+
+        with torch.no_grad():
+            outputs = model(prepared_images, histograms)
+
+        print("Prepared images:", prepared_images.shape)
+        print("Histograms:", histograms.shape)
+        print("CNN outputs:", outputs.shape)
+
+        assert outputs.shape == (2, 10)
+        assert torch.isfinite(outputs).all()
+
+        print("EfficientNet architecture test passed!")
+
+    # TEST 2: CNN dataset loading
+    elif args.test == "loader":
+
+        images, histograms, labels = load_cnn_dataset(
+            "train",
+            feature_count=args.features
+        )
+
+        print("Images:", images.shape)
+        print("Histograms:", histograms.shape)
+        print("Labels:", labels.shape)
+
+        assert images.shape == (18900, 64, 64, 3)
+        assert histograms.shape == (18900, args.features)
+        assert labels.shape == (18900,)
+
+        print("CNN dataset loading test passed!")
+
+
+    # TEST 3: Random Forest
+    elif args.test == "rf":
+
+        X_train, y_train = load_dataset("train")
+        X_dev, y_dev = load_dataset("dev")
+
+        print("Training features:", X_train.shape)
+        print("Development features:", X_dev.shape)
+
+        start = time.perf_counter()
+
+        trained_model = train_model(X_train, y_train)
+
+        score = evaluate_model(trained_model, X_dev, y_dev)
+
+        model_path = Path(__file__).parent / "random_forest_model_240.joblib"
+
+        joblib.dump(trained_model, model_path, compress=3)
+
+        loaded_model = joblib.load(model_path)
+
+        assert np.array_equal(
+            loaded_model.predict(X_dev),
+            trained_model.predict(X_dev)
+        )
+
+        elapsed = time.perf_counter() - start
+
+        print(f"Random Forest macro F1: {score:.4f}")
+        print(f"Saved model: {model_path}")
+        print(f"Completed in {elapsed:.2f} seconds")
