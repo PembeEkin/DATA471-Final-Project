@@ -5,30 +5,22 @@ import numpy as np
 from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.metrics import accuracy_score, f1_score, confusion_matrix
 
-
-def preprocessFeatures(X):
-    #pressure change 
+def preprocessFeatures(X): 
     pressure_change = X[:, 30] - X[:, 38]
-
-    #wind and time of year wrap around so use angles to measure them insead so 
-    #jan 1 and dec31 are not far away
-
-    # wind directions (degrees) to sin and cos
+    #wind and time of year wrap around, so fold them in half
+    #values go up to a peak then come back down, so close values stay close
+    #wind directions: fold at 180 degrees (0 = north, 180 = south)
     wind_cols = [4, 6, 12, 14, 20, 22, 28, 36, 44]
-    wind_rad = np.radians(X[:, wind_cols])
-    wind_sin = np.sin(wind_rad)
-    wind_cos = np.cos(wind_rad)
-
-    #day_of_year to sin and cos
-    day_angle = 2 * np.pi * X[:, 48] / 365.25
-    day_sin = np.sin(day_angle)
-    day_cos = np.cos(day_angle)
+    wind = X[:, wind_cols]
+    wind = np.where(wind > 180, 360 - wind, wind)
+    #day_of_year: fold at mid year (peak at day 183)
+    day = X[:, 48]
+    day = np.where(day > 183, 366 - day, day)
 
     #drop the original wind direction and day_of_year columns
     X_kept = np.delete(X, wind_cols + [48], axis=1)
 
-    return np.column_stack([X_kept, pressure_change, wind_sin, wind_cos, day_sin, day_cos])
-
+    return np.column_stack([X_kept, pressure_change, wind, day])
 
 def evaluate(model):
     #bring in the dev data
@@ -64,14 +56,13 @@ def main():
     args = parser.parse_args()
 
     if args.train:
-        #bring in the data
         trainx = np.loadtxt("task03_noaa_rain_tomorrow/train.X")
         trainy = np.loadtxt("task03_noaa_rain_tomorrow/train.CT")
         trainx = preprocessFeatures(trainx)
-        #training the model
+        
         model = HistGradientBoostingClassifier(class_weight="balanced",
                                                learning_rate=0.05, max_leaf_nodes=7,
-                                               max_iter=100, min_samples_leaf=40,
+                                               max_iter=100, min_samples_leaf=80,
                                                l2_regularization=1.0, random_state=args.seed)
         model.fit(trainx, trainy)
         joblib.dump(model, args.model)
