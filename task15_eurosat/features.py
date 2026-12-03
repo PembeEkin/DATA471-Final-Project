@@ -40,13 +40,8 @@ def process_images(filePath):
     all_features = np.stack(all_features)  
 
     return all_features
-
-
-
  
 # 3. Extract features from images their R G B values and return a feature vector with the shape of 1 by 24
- 
-
 def rgb_histogram(image):
     # input one RGB image with the shape of 64 by 64 by 3 and return a feature vector with the shape of 1 by 24
     histogram = []
@@ -67,12 +62,8 @@ def rgb_histogram(image):
     # Concatenate histograms from all channels and return the 24 element feature array
     feature_vector = np.concatenate(histogram)
     return feature_vector
-
-
-
  
 # 4. Extract features from images their R G B values and return a feature vector with the shape of 1 by 24
- 
 def extract_features(image):
     # 1. Calculate the global RGB histogram (24 features)
     global_histogram = rgb_histogram(image)
