@@ -1,3 +1,9 @@
+# Name: Ekin Alev
+# Date: 2026-12-3
+# Class: DATA 471
+# Assignment: Final Project EuroSAT
+# Final EfficientNet-B4 CNN Training and Evaluation
+
 from features import DATA_DIR, process_images, extract_features
 import numpy as np
 import matplotlib.pyplot as plt
@@ -10,50 +16,6 @@ from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 from torchvision import models
 import argparse
-
-def load_dataset(split):
-
-    # split the ither train or dev set
-    if split == "train":
-        # Build filepath for the image data
-        path = DATA_DIR / "train.X"
-
-        # Build filepath for label data
-        label_path = DATA_DIR / "train.CT"
-
-        # Process images into 240 features each
-        processed_images = process_images(path)
-
-        # Load the labels
-        labels = np.loadtxt(label_path, dtype=int)
-
-        # Verify the shapes match
-        assert processed_images.shape[0] == labels.shape[0], \
-        "Number of images does not match number of labels"
-        
-        assert processed_images.shape[1] == 240, \
-        "Each image should have 240 features"
-
-        return processed_images, labels
-    elif split == "dev":
-        path = DATA_DIR / "dev.X"
-
-        label_path = DATA_DIR / "dev.CT"
-
-        processed_images = process_images(path)
-
-        labels = np.loadtxt(label_path, dtype=int)
-
-        assert processed_images.shape[0] == labels.shape[0], \
-        "Number of images does not match number of labels"
-
-        assert processed_images.shape[1] == 240, \
-        "Each image should have 240 features"
-
-        return processed_images, labels
-    else:
-        raise ValueError("Invalid split name. Use 'train' or 'dev'.")
-
 
 def evaluate_model(model, X_dev, y_dev):
     predictions = model.predict(X_dev)
@@ -114,7 +76,7 @@ def load_cnn_dataset(split, feature_count= 24):
 
     return images, histograms, labels
 
-# EfficientNet-B0 CNN classifier
+# EfficientNet-B4 CNN classifier
 class EfficientNetClassifier(nn.Module):
     def __init__(self, feature_count=24):
         super().__init__()
@@ -125,8 +87,6 @@ class EfficientNetClassifier(nn.Module):
         # Store feature_count in the object
         self.feature_count = feature_count
 
-        # model = models.efficientnet_b0(weights=None)
-        # model = models.efficientnet_b7(weights=None)
         model = models.efficientnet_b4(weights=None)
         self.backbone = model
 
@@ -180,9 +140,7 @@ def evaluate_efficientnet(model, dev_loader, device):
             logits = model(prepared_images, histograms)
             predicted = logits.argmax(dim=1)
 
-            # predicted = predicted.tolist()
             predicted_labels.extend(predicted.cpu().tolist())
-
             actual_labels.extend(labels.tolist())
 
 
@@ -213,26 +171,14 @@ def train_efficientnet(device, feature_count=24, epochs=20, batch_size=64):
     # Calculate TRAINING normalization statistics
     histogram_mean = train_histograms.mean(dim=0)
 
-    histogram_deviation = train_histograms.std(
-        dim=0,
-        unbiased=False
-    )
+    histogram_deviation = train_histograms.std(dim=0, unbiased=False)
 
     # Prevent division by zero or very small values
-    histogram_deviation = torch.where(
-        histogram_deviation < 1e-8,
-        torch.ones_like(histogram_deviation),
-        histogram_deviation
-    )
+    histogram_deviation = torch.where(histogram_deviation < 1e-8, torch.ones_like(histogram_deviation), histogram_deviation)
 
     # Normalize training and development histograms
-    normalize_histo_train = (
-        train_histograms - histogram_mean
-    ) / histogram_deviation
-
-    normalize_histo_dev = (
-        dev_histograms - histogram_mean
-    ) / histogram_deviation
+    normalize_histo_train = (train_histograms - histogram_mean) / histogram_deviation
+    normalize_histo_dev = (dev_histograms - histogram_mean) / histogram_deviation
 
     # Convert images and labels to PyTorch tensors
     tensor_image = torch.from_numpy(train_images)
@@ -244,75 +190,63 @@ def train_efficientnet(device, feature_count=24, epochs=20, batch_size=64):
     tensor_dev_labels = torch.from_numpy(dev_labels).long()
 
     # TensorDatasets
-
-    train_dataset = TensorDataset(
-        tensor_image,
-        tensor_histograms,
-        tensor_labels
-    )
-
-    dev_dataset = TensorDataset(
-        tensor_dev_image,
-        tensor_dev_histograms,
-        tensor_dev_labels
-    )
+    train_dataset = TensorDataset(tensor_image, tensor_histograms, tensor_labels)
+    dev_dataset = TensorDataset(tensor_dev_image, tensor_dev_histograms, tensor_dev_labels)
 
     # DataLoaders
-    train_loader = DataLoader(
-        train_dataset,
-        batch_size=batch_size,
-        shuffle=True
-    )
+    train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
+    dev_loader = DataLoader(dev_dataset, batch_size=batch_size, shuffle=False)
 
-    dev_loader = DataLoader(
-        dev_dataset,
-        batch_size=batch_size,
-        shuffle=False
-    )
-
-    # Initialize EfficientNet-B0
-    model = EfficientNetClassifier(
-        feature_count=feature_count
-    ).to(device)
-
+    # Initialize EfficientNet-B4
+    model = EfficientNetClassifier(feature_count=feature_count).to(device)
+    source_path = (Path(__file__).parent/"cnn_models"/"efficientnet_b4_60epochs_0_0.963372.pth")
+    checkpoint = torch.load(source_path, map_location="cpu", weights_only=True)
+    assert feature_count == 0
+    assert checkpoint["model_name"] == "efficientnet_b4"
+    model.load_state_dict(checkpoint["model_state_dict"]) 
+    print("Loaded checkpoint development F1:", checkpoint["dev_macro_f1"])
     print("Training batches:", len(train_loader))
     print("Development batches:", len(dev_loader))
     print("Model device:", next(model.parameters()).device)
-    # init Adam optimizer
-    optimizer = torch.optim.AdamW(
-        model.parameters(),
-        lr=0.001
-    )
 
+    optimizer = torch.optim.AdamW(model.parameters(), lr=0.0001)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs, eta_min=0.00001)
     criterion = nn.CrossEntropyLoss()
-    best_f1 = float("-inf")
+    best_f1 = float(checkpoint["dev_macro_f1"])
     checkpoint_dir = Path(__file__).parent / "cnn_models"
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
-    # checkpoint_path = (
-    #     checkpoint_dir
-    #     / f"efficientnet_b0_retrained_{feature_count}.pth"
-    # )
-    # checkpoint_path = (
-    #     checkpoint_dir
-    #     / f"efficientnet_b7_40epochs_{feature_count}.pth"
-    # )
-    checkpoint_path = (
-        checkpoint_dir
-        / f"efficientnet_b4_{epochs}epochs_{feature_count}.pth"
-    )
 
-    input_mode = (f"image+{feature_count}"
-                  if feature_count > 0
-                  else "image")
+    checkpoint_path = (checkpoint_dir/ f"efficientnet_b4_fintuned_{epochs}epochs_{feature_count}.pth")
+    input_mode = (f"image+{feature_count}" if feature_count > 0 else "image")
+    
+    initial_f1 = evaluate_efficientnet(model, dev_loader, device)
+    print(f"Initial loaded model F1: {initial_f1:.6f}")
 
     # Training
     for epoch in range(epochs):
-
         model.train()
-
         total_loss = 0.0
-
         for images, histograms, labels in train_loader:
+
+            # Augment training images only
+            images = images.clone()
+
+            # Random horizontal flips
+            horizontal = torch.rand(len(images)) < 0.5
+            images[horizontal] = torch.flip(images[horizontal], dims=[2])
+
+            # Random vertical flips
+            vertical = torch.rand(len(images)) < 0.5
+            images[vertical] = torch.flip(images[vertical], dims=[1])
+
+            # Random rotations 0, 90, 180, 270, degrees
+            rotations = torch.randint(0, 4, (len(images),))
+
+
+            for k in (1, 2, 3):
+                mask = rotations == k
+                images[mask] = torch.rot90(images[mask], k=k, dims=[1, 2])
+
 
             # Prepare RGB images
             images = prepare_image_batch(images, device)
@@ -340,16 +274,16 @@ def train_efficientnet(device, feature_count=24, epochs=20, batch_size=64):
             total_loss += loss.item()
 
         average_loss = total_loss / len(train_loader)
+        current_lr = optimizer.param_groups[0]['lr']
         print(f"Epoch {epoch + 1}/{epochs} "
-              f"- Training loss: {average_loss:.4f}")
+              f"- Training loss: {average_loss:.4f}"
+              f"- Learning rate: {current_lr: 8f}")
 
         dev_f1 = evaluate_efficientnet(model,dev_loader,device)
 
         print(f"Development macro F1: {dev_f1:.6f}")
         if dev_f1 > best_f1:
-
             best_f1 = dev_f1
-
             checkpoint_dict = {
                 "model_name": "efficientnet_b4",
                 "input_mode": input_mode,
@@ -365,211 +299,21 @@ def train_efficientnet(device, feature_count=24, epochs=20, batch_size=64):
             torch.save(checkpoint_dict,checkpoint_path)
             print(f"New best model saved: {checkpoint_path}")
 
+        # cosine annueling
+        scheduler.step()
     print(f"Best development macro F1: {best_f1:.6f}")
+    
     return best_f1
 
 
+def main():
+    parser = argparse.ArgumentParser(description="EuroSAT EfficientNet-B4 Training")
+    parser.add_argument("--epochs", type=int, default=20)
+    parser.add_argument("--batch-size", type=int, default=64)
+    parser.add_argument("--device", default="cuda:0")
+    args = parser.parse_args()
+    train_efficientnet(device=args.device, feature_count=0, epochs=args.epochs, batch_size=args.batch_size)
+
 
 if __name__ == "__main__":
-
-    parser = argparse.ArgumentParser()
-
-    parser.add_argument(
-        "--test",
-        choices=["cnn", "loader", "train", "evaluate"],
-        default="cnn"
-    )
-
-    parser.add_argument(
-        "--features",
-        type=int,
-        choices=[0, 24, 240],
-        default=24
-    )
-
-    parser.add_argument(
-        "--epochs",
-        type=int,
-        default=40
-    )
-
-    parser.add_argument(
-        "--batch-size",
-        type=int,
-        default=64
-    )
-
-    parser.add_argument(
-        "--device",
-        choices=["cpu", "cuda:0", "cuda:1"],
-        default=None
-    )
-
-    args = parser.parse_args()
-
-    if args.epochs < 1 or args.batch_size < 1:
-        parser.error("Epochs and batch size must be positive")
-
-    # Prefer RTX PRO 6000 Blackwell
-    if args.device is not None:
-        device = torch.device(args.device)
-
-    elif torch.cuda.is_available():
-        blackwell_index = None
-
-        for i in range(torch.cuda.device_count()):
-            gpu_name = torch.cuda.get_device_name(i)
-
-            if "RTX PRO 6000" in gpu_name:
-                blackwell_index = i
-                break
-
-        if blackwell_index is not None:
-            device = torch.device(f"cuda:{blackwell_index}")
-        else:
-            device = torch.device("cuda:0")
-
-    else:
-        device = torch.device("cpu")
-
-    print("Selected device:", device)
-
-    if device.type == "cuda":
-        print("GPU:", torch.cuda.get_device_name(device))
-        print("CUDA version:", torch.version.cuda)
-
-    # TEST 1: EfficientNet-B4 architecture
-    if args.test == "cnn":
-
-        model = EfficientNetClassifier(feature_count=args.features).to(device)
-
-        model.eval()
-
-        images = torch.randint(0, 256, (2, 64, 64, 3),dtype=torch.uint8)
-
-        histograms = torch.rand(2, args.features).to(device)
-
-        prepared_images = prepare_image_batch(images, device)
-
-        with torch.inference_mode():
-            outputs = model(prepared_images, histograms)
-
-        assert outputs.shape == (2, 10)
-        assert torch.isfinite(outputs).all().item()
-
-        total_params = sum(p.numel() for p in model.parameters())
-
-        print("PASS: EfficientNet-B4 architecture")
-        print("Output shape:", outputs.shape)
-        print("Total parameters:", total_params)
-
-    # TEST 2: Dataset loader
-    elif args.test == "loader":
-
-        for split in ["train", "dev"]:
-
-            images, histograms, labels = load_cnn_dataset(
-                split,
-                feature_count=args.features
-            )
-
-            print(
-                f"PASS: {split}",
-                images.shape,
-                histograms.shape,
-                labels.shape
-            )
-
-    # TEST 3: Train EfficientNet-B4
-    elif args.test == "train":
-
-        print("Starting EfficientNet-B4 training...")
-
-        start = time.perf_counter()
-
-        best_f1 = train_efficientnet(
-            device=device,
-            feature_count=args.features,
-            epochs=args.epochs,
-            batch_size=args.batch_size
-        )
-
-        elapsed = time.perf_counter() - start
-
-        print(
-            f"Training completed. "
-            f"Best macro F1: {best_f1:.6f}"
-        )
-
-        print(
-            f"Total training time: {elapsed:.2f} seconds"
-        )
-
-    # TEST 4: Evaluate saved B4 checkpoint
-    elif args.test == "evaluate":
-
-        checkpoint_path = (
-            Path(__file__).parent
-            / "cnn_models"
-            / f"efficientnet_b4_{args.epochs}epochs_{args.features}.pth"
-        )
-
-        checkpoint = torch.load(
-            checkpoint_path,
-            map_location="cpu",
-            weights_only=True
-        )
-
-        assert checkpoint["model_name"] == "efficientnet_b4"
-
-        model = EfficientNetClassifier(
-            feature_count=args.features
-        ).to(device)
-
-        model.load_state_dict(
-            checkpoint["model_state_dict"]
-        )
-
-        model.eval()
-
-        images, histograms, labels = load_cnn_dataset(
-            "dev",
-            feature_count=args.features
-        )
-
-        images = torch.from_numpy(images)
-
-        histograms = torch.from_numpy(
-            histograms
-        ).float()
-
-        histograms = (
-            histograms - checkpoint["hist_mean"]
-        ) / checkpoint["hist_std"]
-
-        labels = torch.from_numpy(labels).long()
-
-        dev_dataset = TensorDataset(
-            images, histograms, labels
-        )
-
-        dev_loader = DataLoader(
-            dev_dataset,
-            batch_size=args.batch_size,
-            shuffle=False
-        )
-
-        score = evaluate_efficientnet(
-            model, dev_loader, device
-        )
-
-        print("Saved epoch:", checkpoint["epoch"])
-        print("Calculated macro F1:", score)
-        print(
-            "Saved macro F1:",
-            checkpoint["dev_macro_f1"]
-        )
-
-    print("Selected test completed.")
-
-
+    main()
