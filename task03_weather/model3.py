@@ -1,4 +1,5 @@
 import argparse
+import os
 
 import joblib
 import numpy as np
@@ -22,10 +23,10 @@ def preprocessFeatures(X):
 
     return np.column_stack([X_kept, pressure_change, wind, day])
 
-def evaluate(model):
+def evaluate(model, dataDir):
     #bring in the dev data
-    devx = np.loadtxt("task03_noaa_rain_tomorrow/dev.X")
-    devy = np.loadtxt("task03_noaa_rain_tomorrow/dev.CT")
+    devx = np.loadtxt(os.path.join(dataDir, "dev.X"))
+    devy = np.loadtxt(os.path.join(dataDir, "dev.CT"))
     devx = preprocessFeatures(devx)
     #test the data
     pred = model.predict(devx)
@@ -53,11 +54,13 @@ def main():
                         help="output .CT file, one 0 or 1 per line")
     parser.add_argument("--seed", type=int, default=0,
                         help="random seed for reproducibility")
+    parser.add_argument("--data_dir", default=".",
+                        help="folder with train.X/.CT and dev.X/.CT")
     args = parser.parse_args()
 
     if args.train:
-        trainx = np.loadtxt("task03_noaa_rain_tomorrow/train.X")
-        trainy = np.loadtxt("task03_noaa_rain_tomorrow/train.CT")
+        trainx = np.loadtxt(os.path.join(args.data_dir, "train.X"))
+        trainy = np.loadtxt(os.path.join(args.data_dir, "train.CT"))
         trainx = preprocessFeatures(trainx)
         
         model = HistGradientBoostingClassifier(class_weight="balanced",
@@ -67,7 +70,7 @@ def main():
         model.fit(trainx, trainy)
         joblib.dump(model, args.model)
         print("saved model to", args.model)
-        evaluate(model)
+        evaluate(model, args.data_dir)
 
     elif args.predict:
         if args.input_x is None:
@@ -81,7 +84,7 @@ def main():
 
     elif args.eval:
         model = joblib.load(args.model)
-        evaluate(model)
+        evaluate(model, args.data_dir)
 
 
 if __name__ == "__main__":
