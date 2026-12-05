@@ -21,3 +21,4 @@ Split **by subject** (seed 471): each of the 30 volunteers is entirely in one sp
 **Files:** `{train,dev}.X` and `.CT`. `feature_names.txt` names each `.X` column; `classes.txt` maps label ids to class names.
 
 This package holds the train and dev splits. Test inputs are released separately; see the course schedule.
+python task08_har/model8.py --predict --input_x path/to/test.X --model task08_har/model8.joblib --preds task08.CT
