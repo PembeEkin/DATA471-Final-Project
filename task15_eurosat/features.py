@@ -7,13 +7,6 @@ import numpy as np
 import matplotlib.pyplot as plt
 from pathlib import Path
 
-
-# 1. Dataset paths used for testing the feature extraction function and image processing function
-DATA_DIR = Path(
- r"C:\Users\ekin\Downloads\SCHOOL_CLASSES\CSCI_CLASSES\DATA 471"
-    r"\Final Project\local_datasets\task15_eurosat"
-)
-
 # 2. process images from a file and extract features for each image
 def process_images(filePath):
     # INPUT: path to train.x , dev.x, or test.x file
